@@ -11,23 +11,43 @@ Two floating buttons for mouse-only clipboard operations:
 
 1. **Clipboard capture:** Uses Wayland's PRIMARY selection via `wl-paste --primary`
 2. **Clipboard storage:** Uses `wl-copy` to store captured text in the regular clipboard
-3. **Floating interface:** GTK4 window with always-on-top behavior
+3. **Floating interface:** GTK4 window pinned above other windows with `gtk4-layer-shell`
 4. **Mouse-only paste:** Uses `ydotool` to send Ctrl+V through Linux virtual input
 
-## Limitation
+## Always on top
 
-Wayland deliberately restricts applications from controlling other applications. 
-A floating GTK window cannot guarantee that clicking PASTE preserves the previous 
-application's focus. The implementation attempts non-focusable overlay behavior 
-and provides status feedback.
+GTK4 alone cannot keep a window above other windows on Wayland. MouseClip uses
+`gtk4-layer-shell` for that:
+
+```bash
+sudo pacman -S gtk4-layer-shell
+```
+
+The window becomes a layer surface on the `OVERLAY` layer in the top-right
+corner and stays visible above other applications. Keyboard input is set to
+`NONE`, so a click on COPY or PASTE does not take the keyboard focus away from
+the application you work in. This is what makes ydotool paste into the right
+window.
+
+Without `gtk4-layer-shell` the app still runs, but as a normal window, and the
+status line shows `Ready (not pinned)`.
+
+## Troubleshooting
+
+- **`mouseclip` exits with "Cannot find mouseclip/app.py"** - an old `run.sh`
+  copy is in `/usr/local/bin`. Remove it: `sudo rm /usr/local/bin/mouseclip`.
+- **Status shows `ydotoold is not running`** - the daemon has no permission for
+  `/dev/uinput`. Run `sudo gpasswd -a $USER input`, then log out and in again,
+  then `systemctl --user enable --now ydotoold.service`.
+- **Nothing else works** - read `~/.local/state/mouseclip/mouseclip.log`.
 
 ## Installation on Arch Linux
 
 ```bash
 # Install dependencies
-sudo pacman -S python-gobject gtk4 wl-clipboard ydotool
+sudo pacman -S python-gobject gtk4 gtk4-layer-shell wl-clipboard ydotool
 
-# Configure uinput permissions (may require additional setup)
+# Configure uinput permissions, then log out and log in again
 sudo gpasswd -a $USER input
 
 # Install MouseClip

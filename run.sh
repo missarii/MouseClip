@@ -4,12 +4,17 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Check if we're running from the project directory
 if [[ ! -f "$SCRIPT_DIR/mouseclip/app.py" ]]; then
-    echo "ERROR: Cannot find mouseclip/app.py"
-    echo "Please run from the project root directory"
+    echo "ERROR: Cannot find mouseclip/app.py next to this script." >&2
+    echo "Run ./run.sh from the MouseClip project folder." >&2
     exit 1
 fi
 
-# Add script directory to Python path and run
-PYTHONPATH="$SCRIPT_DIR" python3 "$SCRIPT_DIR/mouseclip/app.py"
+# Activate virtual environment if it exists
+if [[ -f "$SCRIPT_DIR/.venv/bin/activate" ]]; then
+    source "$SCRIPT_DIR/.venv/bin/activate"
+fi
+
+# Run as a module so relative imports keep working
+export PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m mouseclip.app "$@"

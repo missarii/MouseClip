@@ -4,7 +4,7 @@ After=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/ydotoold
+ExecStart=/usr/bin/ydotoold -p /tmp/ydotool.sock
 Restart=on-failure
 RestartSec=5
 
