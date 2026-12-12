@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=MouseClip
+GenericName=Clipboard Buttons
+Comment=Copy selected text and paste it with two floating buttons
+Exec=mouseclip
+Icon=edit-paste
+Terminal=false
+Categories=Utility;GTK;
+Keywords=clipboard;copy;paste;mouse;
+StartupNotify=false

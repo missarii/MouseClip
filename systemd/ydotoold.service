@@ -4,7 +4,9 @@ After=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/ydotoold -p /tmp/ydotool.sock
+# Default socket: $XDG_RUNTIME_DIR/.ydotool_socket. A plain `ydotool` call
+# finds it without extra environment variables.
+ExecStart=/usr/bin/ydotoold
 Restart=on-failure
 RestartSec=5
 

@@ -41,10 +41,20 @@ STATE_DIR = os.environ.get(
 )
 LOG_PATH = os.path.join(STATE_DIR, "mouseclip", "mouseclip.log")
 
-# ydotoold socket used by the paste action.
-YDOTOOL_SOCKET = os.environ.get("YDOTOOL_SOCKET", "/tmp/ydotool.sock")
+# ydotoold socket used by the paste action. The systemd unit starts the daemon
+# with its default socket, so the app and a plain `ydotool` call agree.
+YDOTOOL_SOCKET = os.environ.get("YDOTOOL_SOCKET") or os.path.join(
+    os.environ.get("XDG_RUNTIME_DIR", "/tmp"), ".ydotool_socket"
+)
 
 COMMAND_TIMEOUT = 3
+
+# The GNOME Shell extension owns this name and focuses the window the user
+# worked in before it sends Ctrl+V. Without the extension the call fails and
+# the app falls back to a plain ydotool call.
+SHELL_BUS_NAME = "org.mouseclip.MouseClipControl"
+SHELL_OBJECT_PATH = "/org/mouseclip/MouseClipControl"
+SHELL_METHOD = "org.mouseclip.MouseClipControl.Paste"
 
 
 def log(message):
@@ -140,10 +150,10 @@ class MouseClipApp(Gtk.Window):
     # ---------------------------------------------------------------- setup
 
     def default_status(self):
-        """Startup message that reports the pin state."""
+        """Startup message."""
         if self.pinned:
             return "Ready (pinned above)"
-        return "Ready (not pinned)"
+        return "Ready"
 
     def setup_css(self):
         """Apply CSS styling to the application."""
@@ -217,54 +227,44 @@ class MouseClipApp(Gtk.Window):
     # -------------------------------------------------------------- actions
 
     def on_copy_clicked(self, _button):
-        """Handle COPY button click - capture selected text from PRIMARY."""
+        """Handle COPY button click - capture selected text from PRIMARY.
+
+        The clipboard is handled by GTK itself, not by wl-paste and wl-copy.
+        On GNOME those tools open a hidden window to get the clipboard, and
+        the compositor does not give that window the focus, so wl-copy blocks
+        and never stores the text. This window has the focus, so GTK can read
+        and set the clipboard directly.
+        """
         self.set_status("Capturing...")
-        self.run_in_background(self.copy_task, self.on_copy_done)
+        display = Gdk.Display.get_default()
+        if display is None:
+            self.set_status("Clipboard not available")
+            return
+        selection = display.get_primary_clipboard()
+        selection.read_text_async(None, self.on_primary_read)
 
-    def copy_task(self):
-        """Read the PRIMARY selection and store it in the clipboard."""
+    def on_primary_read(self, selection, result):
+        """Store the text that was selected with the mouse."""
         try:
-            result = subprocess.run(
-                ['wl-paste', '--primary', '--no-newline'],
-                capture_output=True,
-                text=True,
-                timeout=COMMAND_TIMEOUT,
-            )
-        except FileNotFoundError:
-            return None, "wl-paste not found"
-        except subprocess.TimeoutExpired:
-            return None, "No text selected"
+            text = selection.read_text_finish(result)
+        except GLib.Error as error:
+            log(f"primary read failed: {error!r}")
+            text = None
 
-        text = result.stdout or ""
-        if result.returncode != 0 or not text.strip():
-            return None, "No text selected"
+        if not text or not text.strip():
+            self.set_status("No text selected")
+            return
 
-        try:
-            # wl-copy forks a child that serves the selection. Redirect the
-            # output to /dev/null, otherwise the parent waits for pipes that
-            # the child still holds open and the call times out.
-            subprocess.run(
-                ['wl-copy'],
-                input=text.encode(),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=COMMAND_TIMEOUT,
-                check=True,
-            )
-        except FileNotFoundError:
-            return None, "wl-copy not found"
-        except subprocess.TimeoutExpired:
-            return None, "wl-copy timeout"
-        except subprocess.CalledProcessError as error:
-            log(f"wl-copy failed: {error!r}")
-            return None, "Clipboard save failed"
-
-        return text, f"Copied {len(text)} chars"
-
-    def on_copy_done(self, result):
-        text, message = result
         self.captured_text = text
-        self.set_status(message)
+        try:
+            display = Gdk.Display.get_default()
+            display.get_clipboard().set(text)
+        except (AttributeError, TypeError) as error:
+            log(f"clipboard set failed: {error!r}")
+            self.set_status("Clipboard save failed")
+            return
+
+        self.set_status(f"Copied {len(text)} chars")
 
     def on_paste_clicked(self, _button):
         """Handle PASTE button click - paste the captured text."""
@@ -276,6 +276,38 @@ class MouseClipApp(Gtk.Window):
         self.run_in_background(self.paste_task, self.set_status)
 
     def paste_task(self):
+        """Ask the shell extension to paste, or use a plain ydotool call."""
+        if self.paste_through_shell():
+            return "Pasted"
+        return self.paste_with_ydotool()
+
+    def paste_through_shell(self):
+        """Ask the GNOME Shell extension to refocus the last window and paste."""
+        try:
+            result = subprocess.run(
+                [
+                    "gdbus", "call", "--session",
+                    "--dest", SHELL_BUS_NAME,
+                    "--object-path", SHELL_OBJECT_PATH,
+                    "--method", SHELL_METHOD,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=COMMAND_TIMEOUT,
+            )
+        except FileNotFoundError:
+            return False
+        except subprocess.TimeoutExpired:
+            return False
+
+        if result.returncode != 0:
+            log(f"shell paste not available: {(result.stderr or '').strip()}")
+            return False
+        ok = "true" in (result.stdout or "").lower()
+        log(f"shell paste reply: {(result.stdout or '').strip()}")
+        return ok
+
+    def paste_with_ydotool(self):
         """Send Ctrl+V through the ydotool virtual input device."""
         env = os.environ.copy()
         env['YDOTOOL_SOCKET'] = YDOTOOL_SOCKET
@@ -302,9 +334,7 @@ class MouseClipApp(Gtk.Window):
                 return "No /dev/uinput permission"
             return "Paste failed"
 
-        if self.pinned:
-            return "Pasted"
-        return "Pasted (click target first)"
+        return "Pasted"
 
     def on_close_clicked(self, _button):
         self.close()

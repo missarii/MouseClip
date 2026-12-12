@@ -1,0 +1,7 @@
+{
+  "uuid": "mouseclip-autotop@local",
+  "name": "MouseClip Always On Top",
+  "description": "Keeps the MouseClip window above other windows on GNOME Wayland.",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
+  "version": 2
+}

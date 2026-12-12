@@ -23,8 +23,6 @@ check_command() {
 }
 
 check_command "python3" "python" || exit 1
-check_command "wl-paste" "wl-clipboard" || exit 1
-check_command "wl-copy" "wl-clipboard" || exit 1
 
 if ! python3 -c "import gi" 2>/dev/null; then
     echo "ERROR: PyGObject is not installed"
@@ -50,16 +48,49 @@ if ! check_command "ydotool" "ydotool"; then
     echo "  Note: paste button will show an error without ydotool"
 fi
 
-# Install a launcher instead of copying this file, so the sources are found
-echo "Installing launcher to $BIN_DIR/mouseclip ..."
+# Install the built executable when it exists, so the app also starts from the
+# application grid without the source folder. Otherwise install a launcher.
 mkdir -p "$BIN_DIR"
-cat > "$BIN_DIR/mouseclip" <<EOF
-#!/bin/bash
-# MouseClip launcher
-export PYTHONPATH="$SCRIPT_DIR\${PYTHONPATH:+:\$PYTHONPATH}"
-exec python3 -m mouseclip.app "\$@"
-EOF
-chmod +x "$BIN_DIR/mouseclip"
+if [[ -x "$SCRIPT_DIR/dist/mouseclip" ]]; then
+    echo "Installing the executable to $BIN_DIR/mouseclip ..."
+    install -m755 "$SCRIPT_DIR/dist/mouseclip" "$BIN_DIR/mouseclip"
+else
+    echo "dist/mouseclip not found. Building it first..."
+    "$SCRIPT_DIR/build.sh"
+    echo "Installing the executable to $BIN_DIR/mouseclip ..."
+    install -m755 "$SCRIPT_DIR/dist/mouseclip" "$BIN_DIR/mouseclip"
+fi
+
+# Install the desktop entry, with the full path of the launcher
+APPS_DIR="${HOME}/.local/share/applications"
+mkdir -p "$APPS_DIR"
+sed "s|^Exec=mouseclip$|Exec=$BIN_DIR/mouseclip|" \
+    "$SCRIPT_DIR/desktop/mouseclip.desktop" > "$APPS_DIR/mouseclip.desktop"
+chmod 644 "$APPS_DIR/mouseclip.desktop"
+update-desktop-database "$APPS_DIR" 2>/dev/null || true
+
+echo "  OK: desktop entry in $APPS_DIR"
+
+# GNOME Shell cannot pin a window from an application, so install a small
+# extension that keeps the MouseClip window above the other windows.
+EXT_DIR="${HOME}/.local/share/gnome-shell/extensions"
+UUID="mouseclip-autotop@local"
+if [[ -d "$SCRIPT_DIR/extension/$UUID" ]]; then
+    mkdir -p "$EXT_DIR"
+    rm -rf "$EXT_DIR/$UUID"
+    cp -r "$SCRIPT_DIR/extension/$UUID" "$EXT_DIR/"
+    echo "  OK: GNOME Shell extension in $EXT_DIR"
+    CURRENT="$(gsettings get org.gnome.shell enabled-extensions 2>/dev/null || echo '[]')"
+    if [[ "$CURRENT" != *"$UUID"* ]]; then
+        if [[ "$CURRENT" == *"'"* ]]; then
+            NEW="${CURRENT%]}, '$UUID']"
+        else
+            NEW="['$UUID']"
+        fi
+        gsettings set org.gnome.shell enabled-extensions "$NEW" 2>/dev/null || true
+        echo "  Note: log out and back in once, so GNOME Shell loads the extension"
+    fi
+fi
 
 # Install systemd user service for the ydotool daemon
 install -Dm644 "$SCRIPT_DIR/systemd/ydotoold.service" \
@@ -70,7 +101,7 @@ echo "=== Installation Complete ==="
 echo ""
 echo "To run MouseClip:"
 echo "  1. Ensure Wayland is running (GNOME on Wayland)"
-echo "  2. Run: mouseclip"
+echo "  2. Run: mouseclip, or open MouseClip from the application grid"
 echo ""
 echo "Make sure $BIN_DIR is in your PATH."
 if [[ -x /usr/local/bin/mouseclip ]]; then

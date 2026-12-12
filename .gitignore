@@ -40,3 +40,5 @@ Thumbs.db
 # Generated
 *.pyc
 *.pyo
+# PyInstaller build files
+*.spec
