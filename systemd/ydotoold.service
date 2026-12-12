@@ -1,0 +1,15 @@
+[Unit]
+Description=Ydotool Daemon - Virtual input automation for Wayland
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ydotoold
+Restart=on-failure
+RestartSec=5
+
+# Allow access to uinput device
+# Note: May require root or proper udev rules
+
+[Install]
+WantedBy=default.target
